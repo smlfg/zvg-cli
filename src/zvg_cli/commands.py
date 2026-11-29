@@ -1,0 +1,382 @@
+"""Unterkommandos für zvg."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import sys
+from typing import Any, Callable
+
+from .client import Client
+from .config import load_config
+from .errors import NotFoundError, UsageError
+from .filters import matches_object, object_ids, resolve_objects
+from .html_parse import parse_form
+from .util import (
+    LAND_NAMES,
+    ascii_fold,
+    format_euro,
+    format_termin,
+    land_name,
+    parse_date_input,
+    parse_german_datetime,
+    parse_money,
+    resttage,
+    today_from_env,
+)
+
+
+def use_json(args: Any) -> bool:
+    return bool(getattr(args, "json", False) or not sys.stdout.isatty())
+
+
+def emit_json(payload: dict[str, Any]) -> None:
+    print(json.dumps(payload, ensure_ascii=False))
+
+
+def _finalize(treffer: list[dict[str, Any]], today: dt.date) -> list[dict[str, Any]]:
+    for item in treffer:
+        termin = None
+        if item.get("termin"):
+            try:
+                termin = dt.datetime.fromisoformat(str(item["termin"]))
+            except ValueError:
+                termin = None
+        item["resttage"] = resttage(termin, today)
+    return treffer
+
+
+def _termin_key(item: dict[str, Any]):
+    return (item.get("termin") is None, item.get("termin") or "")
+
+
+def _wert_key(item: dict[str, Any]):
+    value = item.get("verkehrswert")
+    return (value is None, float(value) if value is not None else 0.0)
+
+
+def _sort(treffer: list[dict[str, Any]], sortierung: str) -> None:
+    treffer.sort(key=_wert_key if sortierung == "wert" else _termin_key)
+
+
+def _make_filter(
+    *,
+    min_wert: float | None,
+    max_wert: float | None,
+    von: dt.date | None,
+    bis: dt.date | None,
+    objekt_aliases: list[str],
+) -> Callable[[dict[str, Any]], bool]:
+    def matches(item: dict[str, Any]) -> bool:
+        values = item.get("verkehrswerte") or []
+        if min_wert is not None and not any(value >= min_wert for value in values):
+            return False
+        if max_wert is not None and not any(value <= max_wert for value in values):
+            return False
+        if not matches_object(item.get("objektart", ""), objekt_aliases):
+            return False
+        if von is not None or bis is not None:
+            termin = item.get("termin")
+            if not termin:
+                return False
+            try:
+                tag = dt.date.fromisoformat(str(termin)[:10])
+            except ValueError:
+                return False
+            if von is not None and tag < von:
+                return False
+            if bis is not None and tag > bis:
+                return False
+        return True
+
+    return matches
+
+
+def _resolve_land(args: Any, config: dict[str, str]) -> str:
+    land = (getattr(args, "land", None) or config.get("land") or "bw").strip().lower()
+    if land not in LAND_NAMES:
+        raise UsageError(
+            f"Unbekanntes Bundesland: {land!r}",
+            hint=f"Nächster Schritt: Kürzel wählen: {', '.join(sorted(LAND_NAMES))}",
+        )
+    return land
+
+
+def _choose(options: list[Any], labels: list[str], *, was: str) -> Any:
+    if len(options) == 1:
+        return options[0]
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        for index, label in enumerate(labels, 1):
+            print(f"{index}) {label}", file=sys.stderr)
+        try:
+            answer = input(f"Auswahl [1-{len(options)}]: ")
+        except EOFError as exc:
+            raise UsageError(
+                "Keine Auswahl getroffen",
+                hint="Nächster Schritt: Nummer eingeben oder Namen genauer angeben.",
+            ) from exc
+        text = answer.strip()
+        if not text:
+            raise UsageError(
+                "Keine Auswahl getroffen",
+                hint="Nächster Schritt: Nummer eingeben oder Namen genauer angeben.",
+            )
+        try:
+            index = int(text)
+        except ValueError as exc:
+            raise UsageError(
+                f"Ungültige Auswahl: {text!r}",
+                hint=f"Nächster Schritt: Zahl zwischen 1 und {len(options)} eingeben.",
+            ) from exc
+        if not 1 <= index <= len(options):
+            raise UsageError(
+                f"Ungültige Auswahl: {index}",
+                hint=f"Nächster Schritt: Zahl zwischen 1 und {len(options)} eingeben.",
+            )
+        return options[index - 1]
+    raise UsageError(
+        f"Mehrdeutige Auswahl für {was!r}",
+        hint="Nächster Schritt: Namen genauer angeben oder im Terminal auswählen.",
+        details=labels,
+    )
+
+
+def _resolve_gericht(client: Client, land: str, name: str) -> tuple[str, str]:
+    info = parse_form(client.get_form(use_cache=True))
+    candidates = info.gerichte.get(land, [])
+    if not candidates:
+        raise UsageError(
+            f"Keine Amtsgerichte für {land_name(land)} gefunden",
+            hint="Nächster Schritt: anderes Bundesland mit --land wählen.",
+        )
+    needle = ascii_fold(name).strip()
+    exact = [entry for entry in candidates if ascii_fold(entry[0]) == needle]
+    if exact:
+        return exact[0]
+    from difflib import SequenceMatcher
+
+    scored = []
+    for entry in candidates:
+        score = SequenceMatcher(None, needle, ascii_fold(entry[0])).ratio()
+        if score >= 0.6:
+            scored.append((score, entry))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    if not scored:
+        raise UsageError(
+            f"Kein Amtsgericht passt zu {name!r}",
+            hint=f"Nächster Schritt: `zvg gerichte --land {land}` ansehen.",
+        )
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.05:
+        options = [entry for _, entry in scored]
+        selected = _choose(
+            options, [entry[0] for entry in options], was=name
+        )
+        return selected
+    return scored[0][1]
+
+
+def build_search_fields(
+    *,
+    land: str,
+    ger_id: str,
+    ger_name: str,
+    ort: str,
+    plz: str,
+    strasse: str,
+    hnr: str,
+    ortsteil: str,
+    objekte: list[str],
+) -> list[tuple[str, str]]:
+    fields: list[tuple[str, str]] = [
+        ("ger_name", ger_name),
+        ("order_by", "2"),
+        ("land_abk", land),
+        ("ger_id", ger_id),
+    ]
+    for name in ("az1", "az2", "az3", "az4", "art"):
+        fields.append((name, ""))
+    for oid in objekte:
+        fields.append(("obj_arr[]", oid))
+        fields.append(("obj_liste", oid))
+    for name, value in (
+        ("str", strasse),
+        ("hnr", hnr),
+        ("plz", plz),
+        ("ort", ort),
+        ("ortsteil", ortsteil),
+        ("vtermin", ""),
+        ("btermin", ""),
+    ):
+        fields.append((name, value))
+    return fields
+
+
+def _search_settings(args: Any) -> dict[str, Any]:
+    config = load_config()
+    land = _resolve_land(args, config)
+    if getattr(args, "bis", None) and getattr(args, "in_tagen", None) is not None:
+        raise UsageError(
+            "--bis und --in-tagen sind nicht kombinierbar",
+            hint="Nächster Schritt: nur einen der beiden Zeiträume angeben.",
+        )
+    ort = args.ort or ""
+    plz = args.plz or ""
+    begriff = " ".join(args.suchbegriff or []).strip()
+    if begriff:
+        if args.ort or args.plz:
+            raise UsageError(
+                "Suchbegriff und --ort/--plz sind nicht kombinierbar",
+                hint="Nächster Schritt: entweder positional oder per Option angeben.",
+            )
+        if re.fullmatch(r"\d{5}", begriff):
+            plz = begriff
+        else:
+            ort = begriff
+    if not ort and not plz and not begriff:
+        ort = config.get("ort", "")
+        plz = config.get("plz", "")
+    gericht = args.gericht or config.get("gericht", "")
+
+    objekt_raw = list(args.objekt or [])
+    if not objekt_raw and config.get("objekt"):
+        objekt_raw = [config["objekt"]]
+    objekt_aliases = resolve_objects(objekt_raw)
+
+    min_raw = args.min_wert if args.min_wert is not None else config.get("min-wert")
+    max_raw = args.max_wert if args.max_wert is not None else config.get("max-wert")
+    min_wert = parse_money(min_raw, option="--min-wert") if min_raw else None
+    max_wert = parse_money(max_raw, option="--max-wert") if max_raw else None
+    if min_wert is not None and max_wert is not None and min_wert > max_wert:
+        raise UsageError(
+            "--min-wert ist größer als --max-wert",
+            hint="Nächster Schritt: Grenzen tauschen oder eine weglassen.",
+        )
+
+    today = today_from_env()
+    von = parse_date_input(args.von, option="--von") if args.von else None
+    bis = parse_date_input(args.bis, option="--bis") if args.bis else None
+    if args.in_tagen is not None:
+        if args.in_tagen < 0:
+            raise UsageError(
+                "--in-tagen muss 0 oder größer sein",
+                hint="Nächster Schritt: eine positive Tageszahl angeben.",
+            )
+        von = today
+        bis = today + dt.timedelta(days=args.in_tagen)
+    if von is not None and bis is not None and von > bis:
+        raise UsageError(
+            "--von liegt nach --bis",
+            hint="Nächster Schritt: Zeitraum korrigieren.",
+        )
+
+    sortierung = (args.sortierung or config.get("sortierung") or "termin").lower()
+    if sortierung not in {"termin", "wert"}:
+        raise UsageError(
+            f"Unbekannte Sortierung: {sortierung!r}",
+            hint="Nächster Schritt: `termin` oder `wert` wählen.",
+        )
+    limit = args.limit
+    if limit is not None and limit < 1:
+        raise UsageError(
+            "--limit muss mindestens 1 sein",
+            hint="Nächster Schritt: positive Zahl angeben.",
+        )
+    return {
+        "config": config,
+        "land": land,
+        "ort": ort,
+        "plz": plz,
+        "strasse": args.strasse or "",
+        "hnr": args.hnr or "",
+        "ortsteil": args.ortsteil or "",
+        "gericht": gericht,
+        "objekt_aliases": objekt_aliases,
+        "objekt_ids": object_ids(objekt_aliases),
+        "min_wert": min_wert,
+        "max_wert": max_wert,
+        "von": von,
+        "bis": bis,
+        "sortierung": sortierung,
+        "limit": limit,
+        "today": today,
+    }
+
+
+def _run_search(client: Client, settings: dict[str, Any]) -> list[dict[str, Any]]:
+    land = settings["land"]
+    ger_id = "0"
+    ger_name = "-- Alle Amtsgerichte --"
+    if settings["gericht"]:
+        ger_name, ger_id = _resolve_gericht(client, land, settings["gericht"])
+    fields = build_search_fields(
+        land=land,
+        ger_id=ger_id,
+        ger_name=ger_name,
+        ort=settings["ort"],
+        plz=settings["plz"],
+        strasse=settings["strasse"],
+        hnr=settings["hnr"],
+        ortsteil=settings["ortsteil"],
+        objekte=settings["objekt_ids"],
+    )
+    filter_fn = _make_filter(
+        min_wert=settings["min_wert"],
+        max_wert=settings["max_wert"],
+        von=settings["von"],
+        bis=settings["bis"],
+        objekt_aliases=settings["objekt_aliases"],
+    )
+    collected = client.collect(
+        fields,
+        land,
+        filter_fn=filter_fn,
+        limit=settings["limit"],
+        termin_sort=settings["sortierung"] == "termin",
+    )
+    treffer = [item for item in collected if filter_fn(item)]
+    _sort(treffer, settings["sortierung"])
+    if settings["limit"] is not None:
+        treffer = treffer[: settings["limit"]]
+    return _finalize(treffer, settings["today"])
+
+
+def format_search_text(treffer: list[dict[str, Any]], land: str) -> str:
+    count = len(treffer)
+    suffix = "e" if count != 1 else ""
+    lines = [f"{count} Termin{suffix} in {land_name(land)}"]
+    for index, item in enumerate(treffer, 1):
+        wert = (
+            format_euro(item["verkehrswert"])
+            if item.get("verkehrswert") is not None
+            else "Verkehrswert unbekannt"
+        )
+        lines.append(
+            f"{index}) {item.get('termin_text') or 'Termin unbekannt'} · "
+            f"{item.get('gericht') or 'Amtsgericht unbekannt'} · "
+            f"{item.get('objektart') or 'Objekt unbekannt'} · {wert}"
+        )
+        second = " · ".join(
+            part for part in (item.get("aktenzeichen"), item.get("adresse")) if part
+        )
+        if second:
+            lines.append(f"   {second}")
+    return "\n".join(lines)
+
+
+def cmd_suche(args: Any) -> int:
+    settings = _search_settings(args)
+    with Client() as client:
+        treffer = _run_search(client, settings)
+    if use_json(args):
+        emit_json(
+            {
+                "unterkommando": "suche",
+                "land": settings["land"],
+                "anzahl": len(treffer),
+                "treffer": treffer,
+            }
+        )
+    else:
+        print(format_search_text(treffer, settings["land"]))
+    return 0

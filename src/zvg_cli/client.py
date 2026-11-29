@@ -7,7 +7,7 @@ import json
 import os
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -165,8 +165,15 @@ class Client:
         else:
             url = f"{self.base_url}/index.php?button=Suchen&seite={page}"
         referer = f"{self.base_url}/index.php?button=Termine%20suchen"
+        body = urlencode(fields, doseq=True).encode("utf-8")
         response = self._request(
-            "POST", url, data=fields, headers={"Referer": referer}
+            "POST",
+            url,
+            content=body,
+            headers={
+                "Referer": referer,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
         )
         if response.status_code != 200 or not self._is_html(response):
             raise SourceError(
