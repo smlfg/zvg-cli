@@ -9,7 +9,7 @@ import sys
 from typing import Any
 
 from . import __version__
-from .commands import cmd_suche
+from .commands import cmd_suche, cmd_zeige
 from .errors import ZvgError, UsageError
 
 
@@ -89,6 +89,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_suche_arguments(suche)
     suche.set_defaults(func=cmd_suche)
+
+    zeige = sub.add_parser(
+        "zeige",
+        help="Ein Verfahren im Detail anzeigen.",
+        description=(
+            "Zeigt ein Verfahren per <land>/<zvg_id>, zvg_id, Aktenzeichen "
+            "oder Stichwort."
+        ),
+    )
+    zeige.add_argument("kennung", help="Kennung, Aktenzeichen oder Stichwort.")
+    zeige.add_argument("--land", help="Bundesland-Kürzel, z. B. bw.")
+    zeige.add_argument(
+        "--erster",
+        action="store_true",
+        help="Bei mehreren Treffern ohne Nachfrage den ersten nehmen.",
+    )
+    _add_json(zeige)
+    zeige.set_defaults(func=cmd_zeige)
 
     return parser
 

@@ -12,7 +12,7 @@ from .client import Client
 from .config import load_config
 from .errors import NotFoundError, UsageError
 from .filters import matches_object, object_ids, resolve_objects
-from .html_parse import parse_form
+from .html_parse import parse_detail, parse_form
 from .util import (
     LAND_NAMES,
     ascii_fold,
@@ -20,7 +20,6 @@ from .util import (
     format_termin,
     land_name,
     parse_date_input,
-    parse_german_datetime,
     parse_money,
     resttage,
     today_from_env,
@@ -379,4 +378,139 @@ def cmd_suche(args: Any) -> int:
         )
     else:
         print(format_search_text(treffer, settings["land"]))
+    return 0
+
+
+def _compact(value: str) -> str:
+    return re.sub(r"\s+", "", ascii_fold(value or ""))
+
+
+def _matches_keyword(item: dict[str, Any], keyword: str) -> bool:
+    needle = _compact(keyword)
+    if not needle:
+        return False
+    haystack = " ".join(
+        str(item.get(key) or "")
+        for key in ("aktenzeichen", "gericht", "objektart", "adresse")
+    )
+    return needle in _compact(haystack)
+
+
+def _keyword_treffer(
+    client: Client, land: str, keyword: str
+) -> list[dict[str, Any]]:
+    fields = build_search_fields(
+        land=land,
+        ger_id="0",
+        ger_name="-- Alle Amtsgerichte --",
+        ort="",
+        plz="",
+        strasse="",
+        hnr="",
+        ortsteil="",
+        objekte=[],
+    )
+    collected = client.collect(fields, land)
+    return [item for item in collected if _matches_keyword(item, keyword)]
+
+
+def _verfahren_from_id(
+    client: Client, land: str, zvg_id: str, today: dt.date
+) -> dict[str, Any]:
+    text = client.get_detail(land, zvg_id)
+    verfahren = parse_detail(text, land, zvg_id, client.base_url)
+    _finalize([verfahren], today)
+    return verfahren
+
+
+def _resolve_verfahren(
+    client: Client, args: Any, land: str, today: dt.date
+) -> dict[str, Any]:
+    raw = str(args.kennung).strip()
+    if "/" in raw:
+        left, right = raw.split("/", 1)
+        if left.strip().lower() in LAND_NAMES and right.strip().isdigit():
+            return _verfahren_from_id(
+                client, left.strip().lower(), right.strip(), today
+            )
+    if raw.isdigit():
+        return _verfahren_from_id(client, land, raw, today)
+
+    treffer = _keyword_treffer(client, land, raw)
+    if not treffer:
+        raise NotFoundError(
+            "nicht gefunden",
+            hint=f"Nächster Schritt: `zvg suche {raw} --land {land}`",
+        )
+    if len(treffer) > 1:
+        if getattr(args, "erster", False):
+            selected = treffer[0]
+        else:
+            labels = [
+                f"{item.get('aktenzeichen') or item['id']} · "
+                f"{item.get('gericht') or ''} · {item.get('adresse') or ''}"
+                for item in treffer
+            ]
+            selected = _choose(treffer, labels, was=raw)
+    else:
+        selected = treffer[0]
+    return _verfahren_from_id(client, selected["land"], selected["zvg_id"], today)
+
+
+def format_detail_text(verfahren: dict[str, Any]) -> str:
+    lines: list[str] = []
+    gericht = str(verfahren.get("gericht") or "")
+    if gericht:
+        short = gericht[len("Amtsgericht ") :] if gericht.startswith("Amtsgericht ") else gericht
+        lines.append(f"Amtsgericht: {short}")
+    if verfahren.get("aktenzeichen"):
+        lines.append(f"Aktenzeichen: {verfahren['aktenzeichen']}")
+    if verfahren.get("termin_text"):
+        line = f"Termin: {verfahren['termin_text']}"
+        days = verfahren.get("resttage")
+        if isinstance(days, int):
+            if days > 0:
+                line += f", noch {days} Tage"
+            elif days == 0:
+                line += ", heute"
+            else:
+                line += ", vergangen"
+        lines.append(line)
+    werte = verfahren.get("verkehrswerte") or []
+    if werte:
+        if len(werte) == 1:
+            lines.append(f"Verkehrswert: {format_euro(werte[0], 2)}")
+        else:
+            parts = [
+                f"{chr(ord('a') + index)}) {format_euro(value, 2)}"
+                for index, value in enumerate(werte)
+            ]
+            lines.append("Verkehrswert: " + " / ".join(parts))
+    if verfahren.get("objektart"):
+        lines.append(f"Objekt: {verfahren['objektart']}")
+    if verfahren.get("adresse"):
+        lines.append(f"Lage: {verfahren['adresse']}")
+    if verfahren.get("grundbuch"):
+        lines.append(f"Grundbuch: {verfahren['grundbuch']}")
+    if verfahren.get("beschreibung"):
+        lines.append(f"Beschreibung: {verfahren['beschreibung']}")
+    if verfahren.get("ort_der_versteigerung"):
+        lines.append(
+            f"Ort der Versteigerung: {verfahren['ort_der_versteigerung']}"
+        )
+    for anhang in verfahren.get("anhaenge") or []:
+        lines.append(f"Anhang: {anhang.get('name')}")
+    return "\n".join(lines)
+
+
+def cmd_zeige(args: Any) -> int:
+    config = load_config()
+    land = _resolve_land(args, config)
+    today = today_from_env()
+    with Client() as client:
+        verfahren = _resolve_verfahren(client, args, land, today)
+    if use_json(args):
+        emit_json({"unterkommando": "zeige", "verfahren": verfahren})
+    else:
+        print(format_detail_text(verfahren))
     return 0
