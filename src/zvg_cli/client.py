@@ -108,7 +108,11 @@ class Client:
             return None
         if not isinstance(data, dict):
             return None
-        if time.time() - float(data.get("ts", 0)) > CACHE_SECONDS:
+        try:
+            stamp = float(data.get("ts", 0))
+        except (TypeError, ValueError):
+            return None
+        if time.time() - stamp > CACHE_SECONDS:
             return None
         text = data.get("text")
         return text if isinstance(text, str) else None
@@ -185,6 +189,13 @@ class Client:
             raise SourceError(
                 "Portal hat die Suchparameter abgelehnt",
                 hint="Nächster Schritt: Filter prüfen oder `zvg suche --help` lesen.",
+            )
+        if text.strip().lower() == "error" or (
+            len(text.strip()) < 20 and "Insgesamt" not in text
+        ):
+            raise SourceError(
+                "Suche lieferte eine unerwartete Antwort",
+                hint="Nächster Schritt: später erneut versuchen.",
             )
         return text
 
