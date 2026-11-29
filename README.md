@@ -1,34 +1,53 @@
-# cli-mcp-template
-Project template for CLIs and MCP servers with the shared test suite
+# zvg-cli
 
-> **Hinweis:** Die Fabrik, die aus dieser Vorlage Werkzeuge baut (Workflow, UX-Gate, Pipeline), liegt jetzt in [smlfg/software-factory](https://github.com/smlfg/software-factory). Die Vorlage selbst bleibt vorerst hier.
+Zwangsversteigerungstermine der Amtsgerichte aus dem amtlichen Justizportal
+[zvg-portal.de](https://www.zvg-portal.de/) im Terminal durchsuchen. Nach
+Bundesland, Amtsgericht (per Name), Ort/PLZ und Objektart suchen, nach
+Verkehrswert und Termin filtern, Details eines Verfahrens ansehen, neue Termine
+beobachten und einen Termin als `.ics` exportieren. Kein Login, keine Gebote,
+nur lesende Abfragen.
 
-## Schritt 0: UX-Spec zuerst
+## Schnellstart
 
-Der komplette Ablauf steht in [agent-learnings/WORKFLOW.md](https://github.com/smlfg/agent-learnings/blob/main/WORKFLOW.md).
+```bash
+pipx install git+https://github.com/smlfg/zvg-cli
+zvg suche Mannheim --land bw
+zvg suche --land bw --objekt wohnung --max-wert 250000
+zvg zeige 8679
+zvg watch --land bw --ort Mannheim
+```
 
-1. Vor jeder Codezeile `docs/UX.md` ausfüllen (Vorlage liegt hier): die 3 wichtigsten Nutzer-Aufgaben als abtippbare Terminal-Sitzungen (pipx-Installation, `<tool> login`, Suche per Name, schreibende Aktion bis zur letzten Seite mit `[j/N]`), dazu alle live erkundeten Formularschritte und Fixtures unter `tests/fixtures/ux/`.
-2. Spec prüfen: `python3 tests/harness/ux_spec.py docs/UX.md`
-3. Gate nach dem Bau (beide müssen grün sein, sonst ist der Build nicht fertig):
-   - `python3 tests/harness/ux_check.py .` (UX-Lint UX01–UX08)
-   - `python3 tests/harness/ux_session.py .` (spielt die Sitzungen im Pseudo-Terminal gegen einen Fake-Server durch und prüft, dass ALLE Formularschritte gesendet werden)
+Die Suche nimmt Ort, Amtsgericht und Objektart als Namen. `--land` ist das
+Kürzel des Bundeslandes (`bw`, `by`, `nw`, …). Ohne `--land` gilt das in
+`zvg config land` gespeicherte Bundesland.
 
-`tests/harness/` wird unverändert aus agent-learnings übernommen.
+## Befehle
 
-## Pflichtregel: Bedienbarkeit für Menschen
+- `zvg suche [ORT|PLZ] [--land bw] [--gericht NAME] [--objekt wohnung|haus|grundstueck|garage|gewerbe] [--max-wert EUR] [--min-wert EUR] [--von DATUM] [--bis DATUM | --in-tagen N] [--sortierung termin|wert] [--limit N]`
+- `zvg zeige KENNUNG|AKTENZEICHEN|STICHWORT` – Detailansicht, bei Mehrdeutigkeit nummerierte Auswahl im Terminal
+- `zvg gerichte [--land bw]` – Amtsgerichte eines Bundeslandes
+- `zvg kalender KENNUNG` – Termin als `.ics` auf stdout
+- `zvg watch [Filter wie suche]` – neue Termine seit dem letzten Aufruf
+- `zvg config land bw` / `zvg config ort Mannheim` – Standardwerte speichern
+- `zvg --version`, `zvg --help`
 
-Jede CLI muss für Menschen bedienbar sein: `login`-Kommando statt nur Env, Namen statt IDs, interaktive Bestätigung im TTY, `--confirm` nur für Agenten, README-Schnellstart.
+Im Terminal ist die Ausgabe lesbar (Verkehrswert in Euro, Termin mit Resttagen).
+Für Agenten und Pipes gibt es `--json`.
 
-- `login` fragt im Terminal interaktiv (Passwort per getpass) und speichert im Schlüsselbund oder in einer Config-Datei mit 0600; dazu `logout` und `whoami`/`status` ohne Passwort-Ausgabe. Env-Variablen überschreiben die Config (für Agenten).
-- Namen/Freitext positional (`tool book volleyball`, `tool search fahrrad`); mehrere Treffer → nummerierte Auswahl im TTY, ohne TTY Liste + Exit Usage.
-- Schreibende Aktionen: im TTY „… verbindlich? [j/N]“; `--confirm`/`--yes` nur für Agenten; ohne TTY und ohne Flag kein Request.
-- Terminal-Ausgabe lesbar; JSON mit `--json` oder wenn stdout kein Terminal ist.
-- Fehler nennen den nächsten Schritt, keine Tracebacks bei EOF/Strg+C/fehlender optionaler Abhängigkeit.
-- README beginnt mit „Schnellstart“: `pipx install git+https://github.com/smlfg/<repo>`, Login, ein typischer Befehl.
+## Installation und Konfiguration
 
-### Pflicht-QA-Prüfpunkt „Bedienbarkeit für Menschen“
+`pipx install git+https://github.com/smlfg/zvg-cli` legt den Befehl `zvg` in den
+PATH. Konfiguration liegt unter `~/.config/zvg-cli` (0600), Watch-Zustand unter
+`~/.local/state/zvg-cli` (0700), Cache unter `~/.cache/zvg-cli` (0700).
+`ZVG_BASE_URL` überschreibt die Basis-URL des Portals, `ZVG_HEUTE` setzt das
+Bezugsdatum für Tests.
 
-1. Frisch per `pipx install git+…` installieren, Befehl direkt im PATH aufrufen.
-2. Haupt-Use-Case nur mit `--help` im Pseudo-Terminal (`script -qc "…" /dev/null`) durchspielen: `login` interaktiv, Suche per Name, Bestätigungsfrage mit „N“ → nichts gesendet.
-3. Ohne Login: Fehlermeldung nennt `tool login`.
-4. FAIL, wenn eine Kernaktion nur über Env-Variablen, interne IDs oder `--confirm` erreichbar ist.
+## Datenschutz und Fairness
+
+Das Werkzeug liest nur öffentliche Terminseiten, lädt Anhänge nicht
+massenhaft und hält mindestens eine Sekunde zwischen zwei Anfragen ein.
+Anhänge wie Exposés oder Gutachten werden als Link ausgegeben.
+
+## Lizenz
+
+MIT, Copyright smlfg.
