@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zvg-cli"
+version = "0.1.0"
+description = "Zwangsversteigerungstermine der Amtsgerichte im Terminal durchsuchen"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+  { name = "smlfg", email = "186922365+smlfg@users.noreply.github.com" },
+]
+license = { text = "MIT" }
+dependencies = [
+  "httpx>=0.24",
+]
+
+[project.scripts]
+zvg = "zvg_cli.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
