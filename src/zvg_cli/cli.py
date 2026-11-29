@@ -9,7 +9,13 @@ import sys
 from typing import Any
 
 from . import __version__
-from .commands import cmd_gerichte, cmd_kalender, cmd_suche, cmd_zeige
+from .commands import (
+    cmd_gerichte,
+    cmd_kalender,
+    cmd_suche,
+    cmd_watch,
+    cmd_zeige,
+)
 from .errors import ZvgError, UsageError
 
 
@@ -126,6 +132,22 @@ def build_parser() -> argparse.ArgumentParser:
     kalender.add_argument("--land", help="Bundesland-Kürzel, z. B. bw.")
     _add_json(kalender)
     kalender.set_defaults(func=cmd_kalender)
+
+    watch = sub.add_parser(
+        "watch",
+        help="Neue Termine einer gespeicherten Suche beobachten.",
+        description=(
+            "Merkt sich den Ausgangsstand einer Suche und zeigt danach nur "
+            "neue Termine."
+        ),
+    )
+    _add_suche_arguments(watch)
+    watch.add_argument(
+        "--reset",
+        action="store_true",
+        help="Gespeicherten Stand verwerfen und neu anlegen.",
+    )
+    watch.set_defaults(func=cmd_watch)
 
     return parser
 

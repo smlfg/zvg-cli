@@ -620,3 +620,114 @@ def cmd_kalender(args: Any) -> int:
     else:
         sys.stdout.write(ics)
     return 0
+
+
+def _state_dir() -> "Path":
+    from pathlib import Path
+    import os
+
+    base = os.environ.get("XDG_STATE_HOME")
+    root = Path(base) if base else Path.home() / ".local" / "state"
+    return root / "zvg-cli"
+
+
+def _watch_path(settings: dict[str, Any]) -> "Path":
+    import hashlib
+    from pathlib import Path
+
+    canonical = {
+        "land": settings["land"],
+        "ort": settings["ort"],
+        "plz": settings["plz"],
+        "strasse": settings["strasse"],
+        "hnr": settings["hnr"],
+        "ortsteil": settings["ortsteil"],
+        "gericht": settings["gericht"],
+        "objekt": settings["objekt_aliases"],
+        "min_wert": settings["min_wert"],
+        "max_wert": settings["max_wert"],
+        "von": settings["von"].isoformat() if settings["von"] else None,
+        "bis": settings["bis"].isoformat() if settings["bis"] else None,
+        "sortierung": settings["sortierung"],
+        "limit": settings["limit"],
+    }
+    digest = hashlib.sha256(
+        json.dumps(canonical, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return _state_dir() / f"{digest}.json"
+
+
+def _load_watch(path: "Path") -> set[str] | None:
+    import os
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise UsageError(
+            f"Watch-Zustand nicht lesbar: {path}",
+            hint="Nächster Schritt: Datei prüfen oder mit --reset neu anlegen.",
+        ) from exc
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    ids = data.get("ids") if isinstance(data, dict) else None
+    if not isinstance(ids, list):
+        return None
+    return {str(item) for item in ids}
+
+
+def _save_watch(path: "Path", ids: list[str]) -> None:
+    import os
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    payload = {"ids": sorted(ids), "ts": dt.datetime.now(dt.timezone.utc).isoformat()}
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.chmod(path, 0o600)
+
+
+def cmd_watch(args: Any) -> int:
+    settings = _search_settings(args)
+    with Client() as client:
+        treffer = _run_search(client, settings)
+    ids = [str(item["id"]) for item in treffer]
+    path = _watch_path(settings)
+    previous = None if getattr(args, "reset", False) else _load_watch(path)
+    if previous is None:
+        _save_watch(path, ids)
+        if use_json(args):
+            emit_json(
+                {
+                    "unterkommando": "watch",
+                    "modus": "ausgangsstand",
+                    "anzahl": len(treffer),
+                    "treffer": treffer,
+                }
+            )
+        else:
+            print(f"Ausgangsstand gespeichert: {len(treffer)} Termine")
+            print("Beim nächsten Aufruf werden nur neue Termine angezeigt.")
+        return 0
+
+    neue = [item for item in treffer if str(item["id"]) not in previous]
+    _save_watch(path, ids)
+    if use_json(args):
+        emit_json(
+            {
+                "unterkommando": "watch",
+                "modus": "neu",
+                "anzahl": len(neue),
+                "treffer": neue,
+            }
+        )
+    elif neue:
+        print(format_search_text(neue, settings["land"]))
+    else:
+        print("Keine neuen Termine seit dem letzten Aufruf.")
+    return 0
