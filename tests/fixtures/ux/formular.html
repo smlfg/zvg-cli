@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Zwangsversteigerungstermine - Suche</title>
+<script type="text/javascript">
+var BundeslandArray=new Array(16);
+var BundeslandArrayId=new Array(16);
+
+BundeslandArray['0']=new Array('-- Alle Amtsgerichte --');
+BundeslandArray['bw']=new Array('Biberach','Calw','Crailsheim','Karlsruhe','Kehl','Lahr','Mannheim','Offenburg','Ravensburg','Reutlingen','Schwäbisch Hall','Tettnang','Tuttlingen','Wolfach ');
+BundeslandArrayId['bw']=new Array('B2402','B2701','B2103','B1405','B1802','B1803','B1601','B1805','B2404','B2705','B2308','B2407','B2506','B1806');
+BundeslandArray['by']=new Array('München','Nürnberg');
+BundeslandArrayId['by']=new Array('D2601','D3310');
+BundeslandArray['nw']=new Array('Köln','Düsseldorf');
+BundeslandArrayId['nw']=new Array('R1101','R1102');
+</script>
+</head>
+<body>
+<h1>Zwangsversteigerungstermine</h1>
+<form name="globe" method="post" action="index.php?button=Suchen&all=1">
+<input type="hidden" name="ger_name" id="ger_name" value="-- Alle Amtsgerichte --">
+<select size="1" name="order_by">
+<option value="2">Termin</option>
+<option value="1">Aktualisierung</option>
+<option value="3">Aktenzeichen</option>
+</select>
+<select size="1" name="land_abk" onChange="updateAmtsgericht(this.value);">
+<option value="0">-- Bitte Bundesland ausw&auml;hlen --</option>
+<option value="bw">Baden-Wuerttemberg</option>
+<option value="by">Bayern</option>
+<option value="be">Berlin</option>
+<option value="br">Brandenburg</option>
+<option value="hb">Bremen</option>
+<option value="hh">Hamburg</option>
+<option value="he">Hessen</option>
+<option value="mv">Mecklenburg-Vorpommern</option>
+<option value="ni">Niedersachsen</option>
+<option value="nw">Nordrhein-Westfalen</option>
+<option value="rp">Rheinland-Pfalz</option>
+<option value="sl">Saarland</option>
+<option value="sn">Sachsen</option>
+<option value="st">Sachsen-Anhalt</option>
+<option value="sh">Schleswig-Holstein</option>
+<option value="th">Thüringen</option>
+</select>
+<select size="1" name="ger_id">
+<option value="0">-- Alle Amtsgerichte --</option>
+</select>
+<select name="obj_arr[]" id="obj_arr" size="5" multiple>
+</select>
+<select id="obj_liste" name="obj_liste" size="5" multiple>
+<option value="1">Reihenhaus</option>
+<option value="2">Doppelhaushälfte</option>
+<option value="3">Einfamilienhaus</option>
+<option value="4">Mehrfamilienhaus</option>
+<option value="5">Eigentumswohnung (1 bis 2 Zimmer)</option>
+<option value="6">Eigentumswohnung (3 bis 4 Zimmer)</option>
+<option value="7">Eigentumswohnung (5 und mehr Zimmer)</option>
+<option value="8">Wohn- und Geschäftshaus</option>
+<option value="9">Garage</option>
+<option value="15">Baugrundstück</option>
+</select>
+<input name="str" size="50" value="">
+<input name="hnr" size="10" value="">
+<input name="plz" size="10" value="">
+<input name="ort" size="30" value="">
+<input name="ortsteil" size="30" value="">
+<input name="vtermin" type="hidden" value="">
+<input name="btermin" type="hidden" value="">
+<input type="submit" value="Suchen">
+</form>
+</body>
+</html>
