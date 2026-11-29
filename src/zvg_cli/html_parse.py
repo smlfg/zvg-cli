@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .errors import NotFoundError, SourceError
+from .errors import NotFoundError
 from .util import (
     ascii_fold,
     normalize_space,
@@ -273,11 +273,6 @@ def parse_detail(
             "nicht gefunden",
             hint=f"Nächster Schritt: `zvg suche <Ort> --land {land}`",
         )
-    if not werte:
-        raise SourceError(
-            "Detailseite ohne Verkehrswert",
-            hint="Nächster Schritt: Seite später erneut abrufen oder Aktenzeichen prüfen.",
-        )
     return {
         "id": f"{land}/{zvg_id}",
         "land": land,
@@ -286,7 +281,7 @@ def parse_detail(
         "gericht": gericht,
         "objektart": fields.get("objektart", ""),
         "adresse": fields.get("adresse", ""),
-        "verkehrswert": werte[0],
+        "verkehrswert": werte[0] if werte else None,
         "verkehrswerte": werte,
         "termin": termin.isoformat() if termin else None,
         "termin_text": (

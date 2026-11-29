@@ -298,6 +298,7 @@ def _search_settings(args: Any) -> dict[str, Any]:
         "bis": bis,
         "sortierung": sortierung,
         "limit": limit,
+        "in_tagen": args.in_tagen,
         "today": today,
     }
 
@@ -646,8 +647,17 @@ def _watch_path(settings: dict[str, Any]) -> "Path":
         "objekt": settings["objekt_aliases"],
         "min_wert": settings["min_wert"],
         "max_wert": settings["max_wert"],
-        "von": settings["von"].isoformat() if settings["von"] else None,
-        "bis": settings["bis"].isoformat() if settings["bis"] else None,
+        "in_tagen": settings.get("in_tagen"),
+        "von": (
+            None
+            if settings.get("in_tagen") is not None
+            else (settings["von"].isoformat() if settings["von"] else None)
+        ),
+        "bis": (
+            None
+            if settings.get("in_tagen") is not None
+            else (settings["bis"].isoformat() if settings["bis"] else None)
+        ),
         "sortierung": settings["sortierung"],
         "limit": settings["limit"],
     }
