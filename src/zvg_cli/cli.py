@@ -9,7 +9,7 @@ import sys
 from typing import Any
 
 from . import __version__
-from .commands import cmd_suche, cmd_zeige
+from .commands import cmd_gerichte, cmd_suche, cmd_zeige
 from .errors import ZvgError, UsageError
 
 
@@ -107,6 +107,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_json(zeige)
     zeige.set_defaults(func=cmd_zeige)
+
+    gerichte = sub.add_parser(
+        "gerichte",
+        help="Amtsgerichte eines Bundeslandes auflisten.",
+        description="Listet die Amtsgerichte eines Bundeslandes als Namen.",
+    )
+    gerichte.add_argument("--land", help="Bundesland-Kürzel, z. B. bw.")
+    _add_json(gerichte)
+    gerichte.set_defaults(func=cmd_gerichte)
 
     return parser
 

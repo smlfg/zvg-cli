@@ -514,3 +514,31 @@ def cmd_zeige(args: Any) -> int:
     else:
         print(format_detail_text(verfahren))
     return 0
+
+
+def cmd_gerichte(args: Any) -> int:
+    config = load_config()
+    land = _resolve_land(args, config)
+    with Client() as client:
+        info = parse_form(client.get_form(use_cache=True))
+    gerichte = info.gerichte.get(land, [])
+    if not gerichte:
+        raise NotFoundError(
+            f"Keine Amtsgerichte für {land_name(land)} gefunden",
+            hint="Nächster Schritt: anderes Bundesland mit --land wählen.",
+        )
+    if use_json(args):
+        emit_json(
+            {
+                "unterkommando": "gerichte",
+                "land": land,
+                "gerichte": [
+                    {"name": name, "id": gericht_id}
+                    for name, gericht_id in gerichte
+                ],
+            }
+        )
+    else:
+        for name, _ in gerichte:
+            print(name)
+    return 0
