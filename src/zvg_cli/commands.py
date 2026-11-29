@@ -471,7 +471,7 @@ def format_detail_text(verfahren: dict[str, Any]) -> str:
         days = verfahren.get("resttage")
         if isinstance(days, int):
             if days > 0:
-                line += f", noch {days} Tage"
+                line += f", noch {days} Tag" if days == 1 else f", noch {days} Tage"
             elif days == 0:
                 line += ", heute"
             else:

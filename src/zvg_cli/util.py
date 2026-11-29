@@ -98,6 +98,9 @@ def parse_money(value: str, *, option: str = "Betrag") -> float:
             f"Ungültiger {option}: {value!r}",
             hint="Nächster Schritt: Betrag z. B. als 250000 oder 250.000,00 angeben.",
         )
+    if text.endswith(",-"):
+        text = text[:-2]
+    text = text.rstrip(".-,")
     if "," in text and "." in text:
         text = text.replace(".", "").replace(",", ".")
     elif "," in text:

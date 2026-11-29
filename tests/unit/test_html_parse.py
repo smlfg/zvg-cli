@@ -8,6 +8,7 @@ import pytest
 
 from zvg_cli.errors import NotFoundError
 from zvg_cli.html_parse import (
+    _money_values,
     next_page,
     parse_detail,
     parse_form,
@@ -130,3 +131,29 @@ def test_live_format_ohne_anfuehrungszeichen():
     parsed = parse_detail(detail, "bw", "42", "https://example.invalid")
     assert parsed["aktenzeichen"] == "0002 K 0026/2025"
     assert parsed["verkehrswert"] == 288000.0
+
+
+def test_zubehoer_zaehlt_nicht_als_verkehrswert():
+    html = (
+        "<p>152.100,- &euro; zu laufender Nummer 1</p>"
+        "<p>davon entf&auml;llt auf Zubeh&ouml;r: 100,- &euro; "
+        "(Einbauk&uuml;che)</p>"
+        "<p>546.500,- &euro; zu laufender Nummer 2</p>"
+        "<p>500,- &euro; (Einbauk&uuml;che Erdgeschoss)</p>"
+    )
+    assert _money_values(html) == [152100.0, 546500.0]
+
+
+def test_detail_termin_trotz_verschachtelter_tabelle():
+    detail = (
+        "<table><tr><td>Verkehrswert:</td><td><strong>"
+        "<p>152.100,- &euro; zu laufender Nummer 1</p>"
+        "<p>davon entf&auml;llt auf Zubeh&ouml;r: 100,- &euro;</p>"
+        "<table><tr><td>Bank:</td><td>Musterbank</td></tr></table>"
+        "</strong></td></tr>"
+        "<tr><td>Termin:</td><td><strong>Montag, 30. November 2026, "
+        "14:00 Uhr</strong></td></tr></table>"
+    )
+    parsed = parse_detail(detail, "bw", "8640", "https://example.invalid")
+    assert parsed["verkehrswerte"] == [152100.0]
+    assert parsed["termin"] == "2026-11-30T14:00:00"

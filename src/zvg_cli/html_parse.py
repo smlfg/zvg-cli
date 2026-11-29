@@ -34,10 +34,10 @@ _SHOW_ANHANG = re.compile(
     r"(?is)<a\b(?=[^>]*button=showAnhang)[^>]*?\bhref\s*=\s*"
     r"(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a>"
 )
-_ROW = re.compile(
-    r"(?is)<tr[^>]*>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*</tr>"
+_MONEY = re.compile(
+    r"([0-9][0-9.,]*(?:\s*,-)?)\s*(?:&euro;|€|Euro|EUR)", re.I
 )
-_MONEY = re.compile(r"([0-9][0-9.,]*)\s*(?:&euro;|€|Euro|EUR)", re.I)
+_PARAGRAPH = re.compile(r"(?is)<p\b[^>]*>(.*?)</p>")
 
 
 @dataclass
@@ -138,14 +138,46 @@ def _objekt_und_adresse(value_html: str) -> tuple[str, str]:
     return text, ""
 
 
+def _parse_money_match(match: re.Match) -> float | None:
+    try:
+        return parse_money(match.group(1))
+    except Exception:  # noqa: BLE001 - unerwartete Zahl überspringen
+        return None
+
+
 def _money_values(value_html: str) -> list[float]:
-    values: list[float] = []
+    paragraphs = _PARAGRAPH.findall(value_html)
+    if paragraphs:
+        values: list[float] = []
+        for paragraph in paragraphs:
+            text = strip_tags(paragraph)
+            matches = list(_MONEY.finditer(text))
+            if not matches:
+                continue
+            folded = ascii_fold(text)
+            if "zubehoer" in folded or "davon entfaellt" in folded:
+                continue
+            if "zu laufender nummer" in folded:
+                for match in matches:
+                    value = _parse_money_match(match)
+                    if value is not None:
+                        values.append(value)
+                continue
+            remainder = re.sub(r"[^A-Za-zÄÖÜäöüß0-9]", "", _MONEY.sub("", text))
+            remainder = re.sub(r"^[a-dA-D]$", "", remainder)
+            if not remainder or folded.startswith("verkehrswert"):
+                for match in matches:
+                    value = _parse_money_match(match)
+                    if value is not None:
+                        values.append(value)
+        if values:
+            return values
+    fallback: list[float] = []
     for match in _MONEY.finditer(value_html):
-        try:
-            values.append(parse_money(match.group(1)))
-        except Exception:  # noqa: BLE001 - unerwartete Zahl überspringen
-            continue
-    return values
+        value = _parse_money_match(match)
+        if value is not None:
+            fallback.append(value)
+    return fallback
 
 
 def _href(match: re.Match) -> str:
@@ -253,6 +285,13 @@ def next_page(text: str, current: int) -> int | None:
     return later[0] if later else None
 
 
+def _cell_after(text: str, label_pattern: str) -> str:
+    match = re.search(
+        rf"(?is){label_pattern}.*?</td>\s*<td[^>]*>(.*?)</td>", text
+    )
+    return match.group(1) if match else ""
+
+
 def parse_detail(
     text: str, land: str, zvg_id: str, base_url: str
 ) -> dict[str, Any]:
@@ -266,28 +305,24 @@ def parse_detail(
         r'(?is)\bid\s*=\s*["\']?anzeige["\']?.*?<strong>(.*?)</strong>', text
     )
     fields: dict[str, str] = {}
-    for row in _ROW.finditer(text):
-        label = strip_tags(row.group(1)).rstrip(":").strip().lower()
-        value = row.group(2)
-        if not label:
-            continue
-        if label.startswith("art der versteigerung"):
-            fields["art"] = strip_tags(value)
-        elif label.startswith("grundbuch"):
-            fields["grundbuch"] = strip_tags(value)
-        elif label.startswith("objekt/lage"):
-            fields["objektart"], fields["adresse"] = _objekt_und_adresse(value)
-        elif label.startswith("beschreibung"):
-            fields["beschreibung"] = strip_tags(value)
-        elif label.startswith("verkehrswert"):
-            fields["verkehrswerte_raw"] = value
-        elif label.startswith("termin"):
-            fields["termin_raw"] = strip_tags(value)
-        elif label.startswith("ort der versteigerung"):
-            fields["ort_der_versteigerung"] = strip_tags(value)
+    objektart, adresse = _objekt_und_adresse(
+        _cell_after(text, r"\bObjekt/Lage\b")
+    )
+    if objektart or adresse:
+        fields["objektart"] = objektart
+        fields["adresse"] = adresse
+    grundbuch = _cell_after(text, r"\bGrundbuch\b")
+    if grundbuch:
+        fields["grundbuch"] = strip_tags(grundbuch)
+    beschreibung = _cell_after(text, r"\bBeschreibung\b")
+    if beschreibung:
+        fields["beschreibung"] = strip_tags(beschreibung)
+    ort = _cell_after(text, r"\bOrt\s+der\s+Versteigerung\b")
+    if ort:
+        fields["ort_der_versteigerung"] = strip_tags(ort)
 
-    werte = _money_values(fields.pop("verkehrswerte_raw", ""))
-    termin = parse_german_datetime(fields.pop("termin_raw", ""))
+    werte = _money_values(_cell_after(text, r"\bVerkehrswert[^<]*"))
+    termin = parse_german_datetime(strip_tags(_cell_after(text, r"\bTermin\b")))
     gericht = _gericht(gericht_match.group(1)) if gericht_match else ""
     aktenzeichen = _aktenzeichen(az_match.group(1)) if az_match else ""
     if not aktenzeichen and not werte and not termin:
