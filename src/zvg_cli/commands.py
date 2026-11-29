@@ -731,3 +731,49 @@ def cmd_watch(args: Any) -> int:
     else:
         print("Keine neuen Termine seit dem letzten Aufruf.")
     return 0
+
+
+def cmd_config(args: Any) -> int:
+    from .config import ALLOWED_KEYS, save_config, validate_value
+
+    values = load_config()
+    key = getattr(args, "schluessel", None)
+    value = getattr(args, "wert", None)
+    if key is None:
+        if use_json(args):
+            emit_json({"unterkommando": "config", "werte": values})
+        elif values:
+            for name in sorted(values):
+                print(f"{name} = {values[name]}")
+        else:
+            print("Keine gespeicherten Werte.")
+        return 0
+    if key not in ALLOWED_KEYS:
+        raise UsageError(
+            f"Unbekannter Konfigurationsschlüssel: {key!r}",
+            hint=f"Nächster Schritt: einen dieser Schlüssel wählen: {', '.join(sorted(ALLOWED_KEYS))}",
+        )
+    if value is None:
+        if key in values:
+            if use_json(args):
+                emit_json(
+                    {"unterkommando": "config", "schluessel": key, "wert": values[key]}
+                )
+            else:
+                print(values[key])
+        else:
+            if use_json(args):
+                emit_json(
+                    {"unterkommando": "config", "schluessel": key, "wert": None}
+                )
+            else:
+                print("nicht gesetzt")
+        return 0
+    normalized = validate_value(key, value)
+    values[key] = normalized
+    save_config(values)
+    if use_json(args):
+        emit_json({"unterkommando": "config", "werte": values})
+    else:
+        print(f"{key} = {normalized}")
+    return 0

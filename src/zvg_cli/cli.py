@@ -10,6 +10,7 @@ from typing import Any
 
 from . import __version__
 from .commands import (
+    cmd_config,
     cmd_gerichte,
     cmd_kalender,
     cmd_suche,
@@ -148,6 +149,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Gespeicherten Stand verwerfen und neu anlegen.",
     )
     watch.set_defaults(func=cmd_watch)
+
+    config = sub.add_parser(
+        "config",
+        help="Standardwerte speichern und anzeigen.",
+        description="Zeigt oder speichert Standardwerte für Suchen.",
+    )
+    config.add_argument("schluessel", nargs="?", help="Schlüssel, z. B. land.")
+    config.add_argument("wert", nargs="?", help="Wert, z. B. bw.")
+    _add_json(config)
+    config.set_defaults(func=cmd_config)
 
     return parser
 
