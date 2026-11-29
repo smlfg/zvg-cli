@@ -1,92 +1,115 @@
-# UX-Spec: kurstool
+# UX-Spec: zvg
 
-Diese Datei ist die Vorlage für `docs/UX.md` in jedem neuen Repo. Sie wird vor der ersten Codezeile ausgefüllt. Alle Befehle sind so abtippbar, wie ein Mensch sie im Terminal eingibt. Beispielwerte (Tool `kurstool`, Kursnummern, Mails auf `.invalid`) werden durch die echten Werte des Projekts ersetzt.
-
-Ablauf beim Ausfüllen:
-
-1. Website live öffnen und die drei wichtigsten Aufgaben eines Menschen heraussuchen.
-2. Jede Aufgabe als Sitzung mitschreiben: Befehl, Eingabe, erwartete Ausgabe.
-3. Lesende Routen und alle Formularschritte der schreibenden Aktion ergänzen.
-4. Fixtures unter `tests/fixtures/ux/` ablegen.
-5. `python tests/harness/ux_check.py --spec-only` laufen lassen; erst bei grünem UX01 weiterbauen.
+`zvg` macht die Zwangsversteigerungstermine der Amtsgerichte aus dem amtlichen
+Justizportal im Terminal durchsuchbar. Menschen geben Ort, Amtsgericht und
+Objektart als Namen an, nicht als interne Nummern. Das Werkzeug ist rein lesend:
+Es gibt keinen Login, keine Gebote und keine schreibenden Aktionen.
 
 ## Meta
 
-Das Meta-Objekt benennt den Befehlsnamen im PATH, den Installationsbefehl und alle Umgebungsvariablen. `base_url_env` ist Pflicht, sobald es Routen oder Formsteps gibt. `credential_env` führt dazu, dass das Tool einen `login`-Befehl haben muss.
-
 ```ux-meta
-{"tool": "kurstool",
- "install": "pipx install git+https://github.com/smlfg/kurstool-cli",
- "base_url_env": "KURSTOOL_BASE_URL",
- "env": {"KURSTOOL_STATUSGRUPPE": "studierende"},
- "credential_env": ["KURSTOOL_LOGIN_USER", "KURSTOOL_LOGIN_PASSWORD"]}
+{"tool": "zvg",
+ "install": "pipx install git+https://github.com/smlfg/zvg-cli",
+ "base_url_env": "ZVG_BASE_URL",
+ "env": {"ZVG_HEUTE": "2026-11-29"}}
 ```
+
+`ZVG_HEUTE` ist nur für deterministische Tests gesetzt. Im Alltag nimmt das
+Werkzeug das heutige Datum. `ZVG_BASE_URL` überschreibt die Basis-URL des
+Justizportals, damit die Sitzungen gegen den Fake-Server laufen können.
 
 ## Sitzungen
 
-Jede Sitzung ist eine Nutzer-Aufgabe. Es müssen mindestens drei sein, darunter Login, Suche per Name und eine schreibende Aktion. `$` ist ein Befehl, `>` eine Eingabe, `<` eine erwartete Ausgabe und `!` der erwartete Exit-Code. Der Installationsbefehl wird von der Harness durch eine lokale Installation in ein frisches venv ersetzt.
+### Installation und erste Suche
 
-### Installation und Login
-
-Der Login fragt im Terminal interaktiv nach Benutzer und Passwort. Das Passwort wird nicht angezeigt und nicht gespeichert; die Sitzung landet im Schlüsselbund oder in einer Datei mit Rechten 0600. Die Zugangsdaten stammen aus einem Testkonto, nie aus echten Daten.
+Nach der Installation steht `zvg` im PATH. Der Suchbegriff ist positional; das
+Bundesland wird als Kürzel übergeben. Die Ausgabe zeigt Termin, Gericht,
+Objektart, Verkehrswert und Aktenzeichen, damit ein Mensch ohne Nachschlagen
+weiterarbeiten kann.
 
 ```ux-session
-$ pipx install git+https://github.com/smlfg/kurstool-cli
-< kurstool
-$ kurstool login
-< Benutzer:
-> max.mustermann@example.invalid
-< Passwort:
-> geheim
-< Login erfolgreich
+$ pipx install git+https://github.com/smlfg/zvg-cli
+$ zvg suche Mannheim --land bw
+< 4 Termine in Baden-Wuerttemberg
+< 1) Mi 09.12.2026 09:00 · Amtsgericht Mannheim · Eigentumswohnung (3 bis 4 Zimmer) · 288.000 €
+< 0002 K 0026/2025 · Musterweg 1, 00000 Mannheim
+< 2) Mi 09.12.2026 11:00 · Amtsgericht Mannheim · Eigentumswohnung (3 bis 4 Zimmer) · 248.000 €
+< 0002 K 0021/2025 · Musterweg 2, 00000 Mannheim
 ! exit 0
 ```
 
-### Kurse nach Namen suchen
+### Suche mit Objektart und Höchstwert
 
-Der Suchbegriff ist positional. Die Ausgabe zeigt Namen und Kursnummer, damit ein Mensch ohne Nachschlagen weiterarbeiten kann.
+Objektart und Verkehrswert filtern die Treffer. Der Verkehrswertfilter greift
+im Werkzeug, weil das Portal ihn nicht selbst anbietet. Er wird vor einem
+möglichen `--limit` angewendet.
 
 ```ux-session
-$ kurstool search volleyball
-< 1) Volleyball Anfänger (Kurs 32304)
-< 2) Volleyball Fortgeschritten (Kurs 32305)
+$ zvg suche --land bw --objekt wohnung --max-wert 250000
+< 1 Termin in Baden-Wuerttemberg
+< 1) Mi 09.12.2026 11:00 · Amtsgericht Mannheim · Eigentumswohnung (3 bis 4 Zimmer) · 248.000 €
+< 0002 K 0021/2025 · Musterweg 2, 00000 Mannheim
 ! exit 0
 ```
 
-### Kurs verbindlich buchen
+### Ein Verfahren im Detail ansehen
 
-Die schreibende Aktion zeigt zuerst Kurs, Ort und Preis. Danach fragt sie mit Default Nein. Erst nach `j` werden alle Formularschritte bis zur endgültigen Bestätigung gesendet. Bei `N` endet der Befehl ohne Request an einen Schritt ohne `before_confirm`.
+`zeige` nimmt die Kennung aus der Suche oder ein Aktenzeichen. Die Detailansicht
+nennt Gericht, Aktenzeichen, Termin mit Resttagen, Verkehrswert, Objekt und Lage,
+den Ort der Versteigerung und Anhänge wie die amtliche Bekanntmachung.
 
 ```ux-session
-$ kurstool book "Volleyball Anfänger"
-< Kurs: Volleyball Anfänger (32304)
-< Ort: Sporthalle Nord
-< Preis: 25,00 EUR
-< Buchung verbindlich? [j/N]
-> j
-< Buchung bestätigt
-< Bestätigungsnummer: KB-2026-0042
+$ zvg zeige 8679
+< Amtsgericht: Mannheim
+< Aktenzeichen: 0002 K 0026/2025
+< Termin: Mi 09.12.2026 09:00, noch 10 Tage
+< Verkehrswert: 288.000,00 €
+< Objekt: Eigentumswohnung (3 bis 4 Zimmer)
+< Lage: Musterweg 1, 00000 Mannheim
+< Ort der Versteigerung: Amtsgericht Mannheim, Zweigstelle A 2,1 - Saal B001
+< Anhang: amtliche_Bekanntmachung1.pdf
 ! exit 0
+```
+
+### Neue Termine für eine gespeicherte Suche beobachten
+
+`watch` speichert beim ersten Aufruf den Ausgangsstand. Jeder weitere Aufruf
+zeigt nur Termine, die seitdem dazugekommen sind. Der Zustand liegt unter
+`~/.local/state/zvg-cli` (Ordner 0700, Datei 0600).
+
+```ux-session
+$ zvg watch --land bw --ort Mannheim
+< Ausgangsstand gespeichert: 4 Termine
+< Beim nächsten Aufruf werden nur neue Termine angezeigt.
+! exit 0
+```
+
+### Unbekannte Kennung
+
+Das Portal antwortet auf eine unbekannte Kennung mit HTTP 200 und dem Text
+`error`. `zvg` macht daraus einen klaren Fehler mit nächstem Schritt und Exit 1,
+keinen Traceback.
+
+```ux-session
+$ zvg zeige 999999999
+< nicht gefunden
+< Nächster Schritt: `zvg suche Mannheim --land bw`
+! exit 1
 ```
 
 ## Lesende Routen
 
-Hier stehen alle Routen, die die Sitzungen gegen den Fake-Server brauchen. `path` wird ohne Querystring exakt verglichen; `query_contains` ist optional. Der Login ist ein POST, löst aber keine Buchung aus und gehört deshalb zu den lesenden Routen. Die Antwortdateien liegen relativ zum Repo.
+Alle Sitzungen sind lesend. Das Absenden des Suchformulars ist eine lesende
+Aktion; es wird kein Gebot abgegeben und nichts gespeichert. Der Fake-Server
+liefert die gekürzten und anonymisierten Live-Antworten aus
+`tests/fixtures/ux/`.
 
 ```ux-routes
-[{"method":"POST","path":"/login","response":"tests/fixtures/ux/login_erfolg.html","status":200,"content_type":"text/html; charset=utf-8"},
- {"method":"GET","path":"/kurse","query_contains":"volleyball","response":"tests/fixtures/ux/kurse.html","status":200,"content_type":"text/html; charset=utf-8"},
- {"method":"GET","path":"/kurse/32304","response":"tests/fixtures/ux/kurs_32304.html","status":200,"content_type":"text/html; charset=utf-8"}]
+[{"method":"GET","path":"/index.php","query_contains":"button=Termine","response":"tests/fixtures/ux/formular.html","status":200,"content_type":"text/html; charset=utf-8"},
+ {"method":"POST","path":"/index.php","query_contains":"button=Suchen","response":"tests/fixtures/ux/suche_mannheim.html","status":200,"content_type":"text/html; charset=utf-8"},
+ {"method":"GET","path":"/index.php","query_contains":"zvg_id=999999999","response":"tests/fixtures/ux/nicht_gefunden.html","status":200,"content_type":"text/html; charset=utf-8"},
+ {"method":"GET","path":"/index.php","query_contains":"zvg_id=8679","response":"tests/fixtures/ux/detail_8679.html","status":200,"content_type":"text/html; charset=utf-8"}]
 ```
 
-## Formularschritte der schreibenden Aktion
-
-Die Liste enthält ALLE Requests in Reihenfolge, bis die Buchung endgültig bestätigt ist. `sends` nennt Feldnamen, die im Body vorkommen müssen; ein `*` am Ende erlaubt Präfix-Treffer. `before_confirm: true` ist nur für Schritte erlaubt, die vor der `[j/N]`-Frage laufen und nichts verbindlich auslösen, zum Beispiel das Öffnen des Formulars. `live: erkundet` heißt lesend auf der echten Seite gesehen, `live: synthetisch` heißt nachgebaut und als solches markiert.
-
-```ux-formsteps
-[{"id":"formular_oeffnen","method":"POST","path":"/buchen/32304","sends":["kurs_id"],"response":"tests/fixtures/ux/buchen_formular.html","before_confirm":true,"live":"erkundet"},
- {"id":"teilnehmerdaten","method":"POST","path":"/buchen/32304","sends":["vorname","nachname","email","statusgruppe"],"response":"tests/fixtures/ux/buchen_uebersicht.html","live":"synthetisch"},
- {"id":"verbindlich","method":"POST","path":"/buchen/32304","sends":["bestaetigungstoken"],"response":"tests/fixtures/ux/buchen_bestaetigt.html","final":true,"live":"synthetisch"}]
-```
-
-Der letzte Schritt trägt `"final": true`. Fehlt ein Schritt oder endet die Aktion nach dem ersten Request, meldet `ux_check.py` UX08 und `ux_session.py` bricht den Lauf ab. Beide Gates müssen grün sein, bevor der Build als fertig gilt.
+Es gibt keine schreibende Aktion und deshalb keine `ux-formsteps`. UX09 entfällt,
+weil das Werkzeug weder Login noch Credentials kennt.
