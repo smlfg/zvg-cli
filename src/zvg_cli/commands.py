@@ -542,3 +542,81 @@ def cmd_gerichte(args: Any) -> int:
         for name, _ in gerichte:
             print(name)
     return 0
+
+
+def _ics_escape(value: str) -> str:
+    text = str(value or "")
+    text = text.replace("\\", "\\\\")
+    text = text.replace(";", "\\;").replace(",", "\\,")
+    text = text.replace("\r\n", "\\n").replace("\n", "\\n")
+    return text
+
+
+def _ics_datetime(value: dt.datetime) -> str:
+    return value.strftime("%Y%m%dT%H%M%S")
+
+
+def build_ics(verfahren: dict[str, Any]) -> str:
+    termin = None
+    if verfahren.get("termin"):
+        try:
+            termin = dt.datetime.fromisoformat(str(verfahren["termin"]))
+        except ValueError:
+            termin = None
+    if termin is None:
+        raise NotFoundError(
+            "Termin fehlt, Kalendereintrag nicht möglich",
+            hint="Nächster Schritt: `zvg zeige <Kennung>` prüfen.",
+        )
+    ende = termin + dt.timedelta(hours=1)
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    aktenzeichen = str(verfahren.get("aktenzeichen") or verfahren.get("id") or "")
+    summary = f"Zwangsversteigerung {aktenzeichen}".strip()
+    location = (
+        verfahren.get("ort_der_versteigerung")
+        or verfahren.get("adresse")
+        or verfahren.get("gericht")
+        or ""
+    )
+    description_parts = [
+        f"Amtsgericht: {verfahren.get('gericht') or ''}",
+        f"Aktenzeichen: {aktenzeichen}",
+        f"Verkehrswert: {format_euro(verfahren['verkehrswert'], 2)}"
+        if verfahren.get("verkehrswert") is not None
+        else "",
+        f"Objekt: {verfahren.get('objektart') or ''}",
+        f"Lage: {verfahren.get('adresse') or ''}",
+    ]
+    description = "\n".join(part for part in description_parts if part.strip())
+    uid = f"{verfahren.get('land')}-{verfahren.get('zvg_id')}@zvg-cli"
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//zvg-cli//DE",
+        "BEGIN:VEVENT",
+        f"UID:{uid}",
+        f"DTSTAMP:{stamp}",
+        f"DTSTART;TZID=Europe/Berlin:{_ics_datetime(termin)}",
+        f"DTEND;TZID=Europe/Berlin:{_ics_datetime(ende)}",
+        f"SUMMARY:{_ics_escape(summary)}",
+        f"LOCATION:{_ics_escape(location)}",
+        f"DESCRIPTION:{_ics_escape(description)}",
+        f"URL:{_ics_escape(verfahren.get('url') or '')}",
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ]
+    return "\r\n".join(lines) + "\r\n"
+
+
+def cmd_kalender(args: Any) -> int:
+    config = load_config()
+    land = _resolve_land(args, config)
+    today = today_from_env()
+    with Client() as client:
+        verfahren = _resolve_verfahren(client, args, land, today)
+    ics = build_ics(verfahren)
+    if getattr(args, "json", False):
+        emit_json({"unterkommando": "kalender", "ics": ics})
+    else:
+        sys.stdout.write(ics)
+    return 0
