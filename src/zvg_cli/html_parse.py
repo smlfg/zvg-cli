@@ -1,0 +1,304 @@
+"""HTML-Auswertung des Justizportals (Formular, Suche, Detail)."""
+
+from __future__ import annotations
+
+import html as html_module
+import re
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from .errors import NotFoundError, SourceError
+from .util import (
+    ascii_fold,
+    normalize_space,
+    parse_german_datetime,
+    parse_money,
+    strip_tags,
+)
+
+_JS_ARRAY = re.compile(
+    r"BundeslandArray(Id)?\['([^']+)'\]\s*=\s*new\s+Array\((.*?)\)\s*;",
+    re.S,
+)
+_JS_ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'")
+_OPTION = re.compile(
+    r"<option[^>]*value=\"([^\"]*)\"[^>]*>(.*?)</option>", re.S | re.I
+)
+_SHOW_ZVG = re.compile(
+    r"(?is)<a[^>]+href=\"([^\"]*button=showZvg[^\"]*)\"[^>]*>(.*?)</a>"
+)
+_SHOW_ANHANG = re.compile(
+    r"(?is)<a[^>]+href=\"([^\"]*button=showAnhang[^\"]*)\"[^>]*>(.*?)</a>"
+)
+_ROW = re.compile(
+    r"(?is)<tr[^>]*>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*</tr>"
+)
+_MONEY = re.compile(r"([0-9][0-9.,]*)\s*(?:&euro;|€)")
+
+
+@dataclass
+class FormInfo:
+    gerichte: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    land_namen: dict[str, str] = field(default_factory=dict)
+    objektarten: dict[str, str] = field(default_factory=dict)
+
+
+def _js_items(body: str) -> list[str]:
+    values: list[str] = []
+    for match in _JS_ITEM.finditer(body):
+        raw = match.group(1).replace("\\'", "'").replace("\\\\", "\\")
+        values.append(normalize_space(html_module.unescape(raw)))
+    return values
+
+
+def parse_form(text: str) -> FormInfo:
+    info = FormInfo()
+    namen: dict[str, list[str]] = {}
+    ids: dict[str, list[str]] = {}
+    for match in _JS_ARRAY.finditer(text):
+        is_ids = bool(match.group(1))
+        code = match.group(2)
+        target = ids if is_ids else namen
+        target[code] = _js_items(match.group(3))
+    for code, names in namen.items():
+        gericht_ids = ids.get(code, [])
+        info.gerichte[code] = [
+            (name, gericht_ids[index] if index < len(gericht_ids) else "")
+            for index, name in enumerate(names)
+        ]
+    for match in _OPTION.finditer(text):
+        value = match.group(1).strip()
+        label = strip_tags(match.group(2))
+        if len(value) == 2 and value.isalpha() and value.islower() and label:
+            info.land_namen.setdefault(value, label)
+    objekt_block = re.search(
+        r"(?is)<select[^>]*id=\"obj_liste\"[^>]*>(.*?)</select>", text
+    )
+    if objekt_block:
+        for match in _OPTION.finditer(objekt_block.group(1)):
+            value = match.group(1).strip()
+            label = strip_tags(match.group(2))
+            if value.isdigit() and label:
+                info.objektarten[value] = label
+    return info
+
+
+def _query_from_href(href: str) -> dict[str, list[str]]:
+    return parse_qs(urlsplit(html_module.unescape(href)).query, keep_blank_values=True)
+
+
+def _aktenzeichen(value: str) -> str:
+    text = strip_tags(value)
+    text = re.sub(r"(?i)\s*\(detailansicht\)\s*$", "", text)
+    text = re.sub(r"\s*/\s*", "/", text)
+    return normalize_space(text)
+
+
+def _gericht(value: str) -> str:
+    text = strip_tags(value)
+    name = re.split(r"\s+in\s+", text, maxsplit=1)[0].strip()
+    if not name:
+        return ""
+    if ascii_fold(name).startswith("amtsgericht"):
+        return name
+    return f"Amtsgericht {name}"
+
+
+def _address(value: str) -> str:
+    text = strip_tags(value)
+    parts = [part.strip() for part in text.split(",") if part.strip()]
+    if len(parts) >= 2 and re.search(r"\b\d{5}\b", parts[1]):
+        return f"{parts[0]}, {parts[1]}"
+    return ", ".join(parts)
+
+
+def _objekt_und_adresse(value_html: str) -> tuple[str, str]:
+    strong = re.search(r"(?is)<strong>(.*?)</strong>", value_html)
+    if strong:
+        objektart = strip_tags(strong.group(1)).rstrip(":").strip()
+        rest = value_html[strong.end() :]
+        return objektart, _address(rest)
+    text = strip_tags(value_html)
+    if ":" in text:
+        objektart, rest = text.split(":", 1)
+        return objektart.strip(), _address(rest)
+    return text, ""
+
+
+def _money_values(value_html: str) -> list[float]:
+    values: list[float] = []
+    for match in _MONEY.finditer(value_html):
+        try:
+            values.append(parse_money(match.group(1)))
+        except Exception:  # noqa: BLE001 - unerwartete Zahl überspringen
+            continue
+    return values
+
+
+def _attach(text: str, base_url: str) -> list[dict[str, str]]:
+    result: list[dict[str, str]] = []
+    for match in _SHOW_ANHANG.finditer(text):
+        href = html_module.unescape(match.group(1))
+        name = strip_tags(match.group(2))
+        if not name:
+            continue
+        url = href
+        if url.startswith("?"):
+            url = f"{base_url}/index.php{url}"
+        elif url.startswith("index.php"):
+            url = f"{base_url}/{url}"
+        result.append({"name": name, "url": url})
+    return result
+
+
+def parse_results(text: str, land: str, base_url: str) -> list[dict[str, Any]]:
+    matches = list(_SHOW_ZVG.finditer(text))
+    treffer: list[dict[str, Any]] = []
+    for index, match in enumerate(matches):
+        query = _query_from_href(match.group(1))
+        zvg_id = (query.get("zvg_id") or [""])[0].strip()
+        if not zvg_id:
+            continue
+        treffer_land = (query.get("land_abk") or [land])[0].strip() or land
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        block = text[match.start() : end]
+
+        gericht_match = re.search(
+            r"(?is)Amtsgericht.*?</TD>.*?<strong>(.*?)</strong>", block
+        )
+        objekt_match = re.search(
+            r"(?is)Objekt/Lage.*?</TD>.*?<strong>(.*?)</strong>(.*?)</TD>", block
+        )
+        wert_row = re.search(r"(?is)Verkehrswert.*?</TR>", block)
+        termin_match = re.search(
+            r"(?is)Termin</TD>\s*<TD[^>]*>(.*?)</TD>", block
+        )
+        objektart = ""
+        adresse = ""
+        if objekt_match:
+            objektart, adresse = _objekt_und_adresse(
+                f"<strong>{objekt_match.group(1)}</strong>{objekt_match.group(2)}"
+            )
+        werte = _money_values(wert_row.group(0)) if wert_row else []
+        termin = (
+            parse_german_datetime(strip_tags(termin_match.group(1)))
+            if termin_match
+            else None
+        )
+        treffer.append(
+            {
+                "id": f"{treffer_land}/{zvg_id}",
+                "land": treffer_land,
+                "zvg_id": zvg_id,
+                "aktenzeichen": _aktenzeichen(match.group(2)),
+                "gericht": _gericht(gericht_match.group(1)) if gericht_match else "",
+                "objektart": objektart,
+                "adresse": adresse,
+                "verkehrswert": werte[0] if werte else None,
+                "verkehrswerte": werte,
+                "termin": termin.isoformat() if termin else None,
+                "termin_text": (
+                    f"{['Mo','Di','Mi','Do','Fr','Sa','So'][termin.weekday()]} "
+                    f"{termin:%d.%m.%Y %H:%M}"
+                    if termin
+                    else ""
+                ),
+                "url": (
+                    f"{base_url}/index.php?button=showZvg&zvg_id={zvg_id}"
+                    f"&land_abk={treffer_land}"
+                ),
+                "anhaenge": _attach(block, base_url),
+            }
+        )
+    return treffer
+
+
+def result_total(text: str) -> int | None:
+    match = re.search(r"Insgesamt\s*([\d.]+)", text)
+    if not match:
+        return None
+    try:
+        return int(match.group(1).replace(".", ""))
+    except ValueError:
+        return None
+
+
+def next_page(text: str, current: int) -> int | None:
+    candidates = {
+        int(value)
+        for value in re.findall(r"seite=(\d+)", html_module.unescape(text))
+    }
+    later = sorted(value for value in candidates if value > current)
+    return later[0] if later else None
+
+
+def parse_detail(
+    text: str, land: str, zvg_id: str, base_url: str
+) -> dict[str, Any]:
+    if len(text.strip()) < 20 or text.strip().lower() == "error":
+        raise NotFoundError(
+            "nicht gefunden",
+            hint=f"Nächster Schritt: `zvg suche <Ort> --land {land}`",
+        )
+    gericht_match = re.search(r"(?is)Amtsgericht:\s*([^<]+?)\s+in\s+", text)
+    az_match = re.search(r'(?is)id="anzeige".*?<strong>(.*?)</strong>', text)
+    fields: dict[str, str] = {}
+    for row in _ROW.finditer(text):
+        label = strip_tags(row.group(1)).rstrip(":").strip().lower()
+        value = row.group(2)
+        if not label:
+            continue
+        if label.startswith("art der versteigerung"):
+            fields["art"] = strip_tags(value)
+        elif label.startswith("grundbuch"):
+            fields["grundbuch"] = strip_tags(value)
+        elif label.startswith("objekt/lage"):
+            fields["objektart"], fields["adresse"] = _objekt_und_adresse(value)
+        elif label.startswith("beschreibung"):
+            fields["beschreibung"] = strip_tags(value)
+        elif label.startswith("verkehrswert"):
+            fields["verkehrswerte_raw"] = value
+        elif label.startswith("termin"):
+            fields["termin_raw"] = strip_tags(value)
+        elif label.startswith("ort der versteigerung"):
+            fields["ort_der_versteigerung"] = strip_tags(value)
+
+    werte = _money_values(fields.pop("verkehrswerte_raw", ""))
+    termin = parse_german_datetime(fields.pop("termin_raw", ""))
+    gericht = _gericht(gericht_match.group(1)) if gericht_match else ""
+    aktenzeichen = _aktenzeichen(az_match.group(1)) if az_match else ""
+    if not aktenzeichen and not werte and not termin:
+        raise NotFoundError(
+            "nicht gefunden",
+            hint=f"Nächster Schritt: `zvg suche <Ort> --land {land}`",
+        )
+    if not werte:
+        raise SourceError(
+            "Detailseite ohne Verkehrswert",
+            hint="Nächster Schritt: Seite später erneut abrufen oder Aktenzeichen prüfen.",
+        )
+    return {
+        "id": f"{land}/{zvg_id}",
+        "land": land,
+        "zvg_id": zvg_id,
+        "aktenzeichen": aktenzeichen,
+        "gericht": gericht,
+        "objektart": fields.get("objektart", ""),
+        "adresse": fields.get("adresse", ""),
+        "verkehrswert": werte[0],
+        "verkehrswerte": werte,
+        "termin": termin.isoformat() if termin else None,
+        "termin_text": (
+            f"{['Mo','Di','Mi','Do','Fr','Sa','So'][termin.weekday()]} "
+            f"{termin:%d.%m.%Y %H:%M}"
+            if termin
+            else ""
+        ),
+        "resttage": None,
+        "url": f"{base_url}/index.php?button=showZvg&zvg_id={zvg_id}&land_abk={land}",
+        "anhaenge": _attach(text, base_url),
+        "beschreibung": fields.get("beschreibung", ""),
+        "grundbuch": fields.get("grundbuch", ""),
+        "ort_der_versteigerung": fields.get("ort_der_versteigerung", ""),
+    }
