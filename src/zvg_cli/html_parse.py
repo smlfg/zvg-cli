@@ -23,18 +23,21 @@ _JS_ARRAY = re.compile(
 )
 _JS_ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'")
 _OPTION = re.compile(
-    r"<option[^>]*value=\"([^\"]*)\"[^>]*>(.*?)</option>", re.S | re.I
+    r"(?is)<option\b[^>]*?\bvalue\s*=\s*"
+    r"(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</option>"
 )
 _SHOW_ZVG = re.compile(
-    r"(?is)<a[^>]+href=\"([^\"]*button=showZvg[^\"]*)\"[^>]*>(.*?)</a>"
+    r"(?is)<a\b(?=[^>]*button=showZvg)[^>]*?\bhref\s*=\s*"
+    r"(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a>"
 )
 _SHOW_ANHANG = re.compile(
-    r"(?is)<a[^>]+href=\"([^\"]*button=showAnhang[^\"]*)\"[^>]*>(.*?)</a>"
+    r"(?is)<a\b(?=[^>]*button=showAnhang)[^>]*?\bhref\s*=\s*"
+    r"(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>(.*?)</a>"
 )
 _ROW = re.compile(
     r"(?is)<tr[^>]*>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*</tr>"
 )
-_MONEY = re.compile(r"([0-9][0-9.,]*)\s*(?:&euro;|€)")
+_MONEY = re.compile(r"([0-9][0-9.,]*)\s*(?:&euro;|€|Euro|EUR)", re.I)
 
 
 @dataclass
@@ -50,6 +53,14 @@ def _js_items(body: str) -> list[str]:
         raw = match.group(1).replace("\\'", "'").replace("\\\\", "\\")
         values.append(normalize_space(html_module.unescape(raw)))
     return values
+
+
+def _option_value(match: re.Match) -> str:
+    for group in (1, 2, 3):
+        value = match.group(group)
+        if value is not None:
+            return value
+    return ""
 
 
 def parse_form(text: str) -> FormInfo:
@@ -68,17 +79,18 @@ def parse_form(text: str) -> FormInfo:
             for index, name in enumerate(names)
         ]
     for match in _OPTION.finditer(text):
-        value = match.group(1).strip()
-        label = strip_tags(match.group(2))
+        value = _option_value(match).strip()
+        label = strip_tags(match.group(4))
         if len(value) == 2 and value.isalpha() and value.islower() and label:
             info.land_namen.setdefault(value, label)
     objekt_block = re.search(
-        r"(?is)<select[^>]*id=\"obj_liste\"[^>]*>(.*?)</select>", text
+        r"(?is)<select[^>]*id\s*=\s*[\"\']?obj_liste[\"\']?[^>]*>(.*?)</select>",
+        text,
     )
     if objekt_block:
         for match in _OPTION.finditer(objekt_block.group(1)):
-            value = match.group(1).strip()
-            label = strip_tags(match.group(2))
+            value = _option_value(match).strip()
+            label = strip_tags(match.group(4))
             if value.isdigit() and label:
                 info.objektarten[value] = label
     return info
@@ -136,11 +148,19 @@ def _money_values(value_html: str) -> list[float]:
     return values
 
 
+def _href(match: re.Match) -> str:
+    for group in (1, 2, 3):
+        value = match.group(group)
+        if value is not None:
+            return value
+    return ""
+
+
 def _attach(text: str, base_url: str) -> list[dict[str, str]]:
     result: list[dict[str, str]] = []
     for match in _SHOW_ANHANG.finditer(text):
-        href = html_module.unescape(match.group(1))
-        name = strip_tags(match.group(2))
+        href = html_module.unescape(_href(match)).strip()
+        name = strip_tags(match.group(4))
         if not name:
             continue
         url = href
@@ -156,7 +176,7 @@ def parse_results(text: str, land: str, base_url: str) -> list[dict[str, Any]]:
     matches = list(_SHOW_ZVG.finditer(text))
     treffer: list[dict[str, Any]] = []
     for index, match in enumerate(matches):
-        query = _query_from_href(match.group(1))
+        query = _query_from_href(_href(match))
         zvg_id = (query.get("zvg_id") or [""])[0].strip()
         if not zvg_id:
             continue
@@ -191,7 +211,7 @@ def parse_results(text: str, land: str, base_url: str) -> list[dict[str, Any]]:
                 "id": f"{treffer_land}/{zvg_id}",
                 "land": treffer_land,
                 "zvg_id": zvg_id,
-                "aktenzeichen": _aktenzeichen(match.group(2)),
+                "aktenzeichen": _aktenzeichen(match.group(4)),
                 "gericht": _gericht(gericht_match.group(1)) if gericht_match else "",
                 "objektart": objektart,
                 "adresse": adresse,
@@ -242,7 +262,9 @@ def parse_detail(
             hint=f"Nächster Schritt: `zvg suche <Ort> --land {land}`",
         )
     gericht_match = re.search(r"(?is)Amtsgericht:\s*([^<]+?)\s+in\s+", text)
-    az_match = re.search(r'(?is)id="anzeige".*?<strong>(.*?)</strong>', text)
+    az_match = re.search(
+        r'(?is)\bid\s*=\s*["\']?anzeige["\']?.*?<strong>(.*?)</strong>', text
+    )
     fields: dict[str, str] = {}
     for row in _ROW.finditer(text):
         label = strip_tags(row.group(1)).rstrip(":").strip().lower()

@@ -82,3 +82,51 @@ def test_detail_parst_alle_felder():
 def test_detail_error_ist_nicht_gefunden():
     with pytest.raises(NotFoundError):
         parse_detail("error", "bw", "999999999", "https://example.invalid")
+
+
+def test_live_format_ohne_anfuehrungszeichen():
+    form = (
+        "<select id=obj_liste name=obj_liste>"
+        "<option value=3>Einfamilienhaus</option>"
+        "<option value='9'>Garage</option>"
+        "</select>"
+    )
+    info = parse_form(form)
+    assert info.objektarten == {"3": "Einfamilienhaus", "9": "Garage"}
+
+    suche = (
+        "<H2>Alle Termine, Insgesamt 1</h2>"
+        "<TR><TD><nobr>Aktenzeichen&nbsp;&nbsp;</nobr></td><td><strong>"
+        "<a aria-label='Zwangsversteigerung Detailansicht' target=blank_ "
+        "href=index.php?button=showZvg&zvg_id=42&land_abk=bw>"
+        "<nobr>0002 K 0026/2025&nbsp;(Detailansicht)</nobr></a></strong></td></tr>"
+        "<TR><TD>Amtsgericht</td><td><strong>Mannheim in Baden-Wuerttemberg"
+        "</strong></td></tr>"
+        "<TR><TD>Objekt/Lage</td><td><strong>Eigentumswohnung (3 bis 4 Zimmer)"
+        "<!--Lage--->:</strong> H 7 9, 00000 Mannheim, Innenstadt</td></tr>"
+        "<TR><TD><nobr>Verkehrswert in &#128;&nbsp;</nobr></td><td><strong>"
+        "<p>820.000,00 Euro</p></strong></td></tr>"
+        "<TR><TD>Termin</td><td>Montag, 30. November 2026, 14:00 Uhr</td></tr>"
+        "<tr><td></td><td><a aria-label='Amtliche Bekanntmachung' target=_blank "
+        "href=\"?button=showAnhang&land_abk=bw&file_id=1&zvg_id=42 \"/>"
+        "Amtliche Bekanntmachung</a></td></tr>"
+    )
+    treffer = parse_results(suche, "bw", "https://example.invalid")
+    assert len(treffer) == 1
+    assert treffer[0]["id"] == "bw/42"
+    assert treffer[0]["verkehrswert"] == 820000.0
+    assert treffer[0]["adresse"] == "H 7 9, 00000 Mannheim"
+    assert treffer[0]["anhaenge"][0]["name"] == "Amtliche Bekanntmachung"
+
+    detail = (
+        "<ul>Amtsgericht: Mannheim in Baden-Wuerttemberg</ul>"
+        "<table border=0 id=anzeige>"
+        "<tr><td><strong>0002&nbsp;K&nbsp;0026/&nbsp;2025</strong></td>"
+        "<td>(letzte Aktualisierung)</td></tr>"
+        "<tr><td>Verkehrswert in &#128;:</td><td><p>288.000,00 Euro</p></td></tr>"
+        "<tr><td>Termin:</td><td>Mittwoch, 09. Dezember 2026, 09:00 Uhr</td></tr>"
+        "</table>"
+    )
+    parsed = parse_detail(detail, "bw", "42", "https://example.invalid")
+    assert parsed["aktenzeichen"] == "0002 K 0026/2025"
+    assert parsed["verkehrswert"] == 288000.0
