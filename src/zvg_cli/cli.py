@@ -32,6 +32,7 @@ def _add_json(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
         action="store_true",
+        default=argparse.SUPPRESS,
         help="Ausgabe als JSON (auch bei Pipe automatisch).",
     )
 
