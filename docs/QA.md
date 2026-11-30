@@ -1,7 +1,7 @@
 # Pflicht-QA: zvg-cli
 
 - Datum: 2026-11-30
-- Version/Commit: `zvg 0.1.0`, HEAD `b988a76` (`docs(ux): UX-Gate-Bericht`)
+- Version/Commit: `zvg 0.1.0`, HEAD `d4752c0` (`fix: globales --json vor dem Unterkommando erhalten`)
 - Installation: `pipx install git+https://github.com/smlfg/zvg-cli`, Protokoll
   `scratch/qa/pipx-install.log`; alle Aufrufe über
   `PATH=$PWD/scratch/pipx/bin:$PATH`, nicht aus `scratch/venv`.
@@ -11,13 +11,14 @@
   schreibende Aktion.
 - Zusätzlich komplett gegen `tests/harness/fake_server.py` mit den
   `ux-routes` aus `docs/UX.md`.
-- Testsuite: `scratch/venv/bin/pytest -q` → **81 passed**, Exit 0.
+- Testsuite: `scratch/venv/bin/pytest -q` → **89 passed**, Exit 0.
 
 ## Ergebnis
 
-**40 von 45 Prüfungen OK, 5 FAIL.** Die FAILs haben zwei Ursachen:
-Preisfilter bei mehreren Verkehrswerten und das globale `--json` vor dem
-Unterkommando.
+**45 von 45 Prüfungen OK.** Die fünf FAILs aus dem ersten Lauf sind behoben:
+Preisfilter bei mehreren Verkehrswerten (`8dbbfaf`) und globales `--json` vor
+dem Unterkommando (`d4752c0`). Beide UX-Gates laufen mit Exit 0
+(`ux_check.py`, `ux_session.py`).
 
 ## Prüftabelle
 
@@ -37,9 +38,9 @@ Unterkommando.
 | 12 | Schnellstart 4 (live) | `zvg watch --land bw --ort Mannheim` | Ausgangsstand 4 | OK | `scratch/qa/live-4.log` |
 | 13 | Schnellstart 5 (live) | `zvg zeige 999999999` | Exit 1, `nicht gefunden` | OK | `scratch/qa/live-5.log`: Exit 1 |
 | 14 | Objektfilter über alle Treffer | `zvg --json suche --land bw --objekt wohnung` | Jeder Treffer Eigentumswohnung | OK | 9/9 Treffer mit „Eigentumswohnung“ |
-| 15 | Preisfilter max über alle Treffer | `zvg --json suche --land bw --max-wert 250000` | Kein angezeigter Preis > 250.000 € | **FAIL** | 22 Treffer, darunter `bw/8674` 3.157.000 €, `bw/8654` 470.000 € |
-| 16 | Preisfilter min über alle Treffer | `zvg --json suche --land bw --min-wert 300000` | Kein angezeigter Preis < 300.000 € | **FAIL** | 13 Treffer, darunter `bw/8640` 152.100 €, `bw/8688` 5.610 € |
-| 17 | Preisfilter min+max | `zvg --json suche --land bw --min-wert 200000 --max-wert 250000` | Mindestens ein Wert im Bereich | **FAIL** | 13 Treffer, 7 ohne Wert in [200.000; 250.000], z. B. `bw/8640` [152.100; 546.500] |
+| 15 | Preisfilter max über alle Treffer | `zvg --json suche --land bw --max-wert 250000` | Kein angezeigter Preis > 250.000 € | OK (nach Fix `8dbbfaf`) | 17 Treffer, alle ≤ 250.000 € |
+| 16 | Preisfilter min über alle Treffer | `zvg --json suche --land bw --min-wert 300000` | Kein angezeigter Preis < 300.000 € | OK (nach Fix `8dbbfaf`) | 11 Treffer, alle ≥ 300.000 € |
+| 17 | Preisfilter min+max | `zvg --json suche --land bw --min-wert 200000 --max-wert 250000` | Mindestens ein Wert im Bereich | OK (nach Fix `8dbbfaf`) | 6 Treffer, alle in [200.000; 250.000] |
 | 18 | Datumsfilter von/bis | `zvg --json suche --land bw --von 2026-12-01 --bis 2026-12-31` | Alle Termine im Zeitraum | OK | 11/11 im Zeitraum |
 | 19 | Datumsfilter in-tagen | `zvg --json suche --land bw --in-tagen 30` | Alle Termine heute … +30 | OK | 12/12 im Zeitraum |
 | 20 | Sortierung Termin | `zvg --json suche --land bw` | Aufsteigend nach Termin | OK | 43 Treffer, Terminliste sortiert |
@@ -61,48 +62,37 @@ Unterkommando.
 | 36 | EOF/Strg+C | Auswahl mit `/dev/null` bzw. `^C` | Exit ≠ 0, kein Traceback | OK | EOF Exit 2, Strg+C Exit 130 |
 | 37 | Kalender ICS | `zvg kalender 8679` | CRLF, Pflichtfelder | OK | `scratch/qa/termin.ics`: alle Felder, nur CRLF |
 | 38 | Kalender `--json` nach Unterkommando | `zvg kalender 8679 --json` | JSON mit `ics` | OK | JSON-Objekt, `BEGIN:VCALENDAR` |
-| 39 | Globales `--json` (Kalender) | `zvg --json kalender 8679` | JSON mit `ics` | **FAIL** | Gibt rohe ICS-Datei aus, kein JSON |
-| 40 | Globales `--json` im TTY | `zvg --json suche Mannheim --land bw` | JSON | **FAIL** | Gibt Text aus; `zvg suche … --json` liefert JSON |
+| 39 | Globales `--json` (Kalender) | `zvg --json kalender 8679` | JSON mit `ics` | OK (nach Fix `d4752c0`) | JSON-Objekt mit `BEGIN:VCALENDAR` |
+| 40 | Globales `--json` im TTY | `zvg --json suche Mannheim --land bw` | JSON | OK (nach Fix `d4752c0`) | JSON-Objekt, 4 Treffer Mannheim |
 | 41 | JSON-Validität | `--json` bei `suche`, `zeige`, `gerichte`, `watch`, `config` | Genau ein parsebares JSON-Objekt | OK | alle mit `json.loads` geprüft |
 | 42 | Watch zweiter Aufruf/Reset | `zvg watch --land bw --ort Mannheim` erneut, dann `--reset` | Keine neuen Termine, Reset legt Ausgangsstand an | OK | „Keine neuen Termine …“, Reset 4 Termine |
 | 43 | Watch-Zustand Rechte | `find ~/.local/state/zvg-cli -printf '%m'` | Ordner 0700, Datei 0600 | OK | 700/600 |
 | 44 | Config set/get + Rechte | `zvg config land by`, `zvg config land`, `zvg config` | Wert gespeichert, Datei 0600 | OK | `by`, Config 700/600 |
 | 45 | Text vs. JSON (Pipe/TTY) | `zvg suche …` im PTY und in Pipe | TTY Text, Pipe JSON | OK | PTY Text, Pipe JSON |
 
-## Offene FAILs
+## Nachprüfung der Fixes (2026-11-30)
 
-1. **Preisfilter bei mehreren Verkehrswerten (`--min-wert`/`--max-wert`).**
-   Ein Verfahren mit mehreren Verkehrswerten (z. B. `bw/8674`:
-   3.157.000 € und 89.110 €) wird aufgenommen, sobald *irgendein* Wert passt.
-   Angezeigt wird aber nur der erste Wert. Dadurch erscheinen unter
-   `--max-wert 250000` Treffer mit 3.157.000 € und unter `--min-wert 300000`
-   Treffer mit 152.100 €. Bei gleichzeitigem min+max können Treffer ohne
-   *einen* Wert im Bereich erscheinen.
-   - Reproduktion: `zvg suche --land bw --max-wert 250000` →
-     „22 Termine“, darunter `4) … 3.157.000 €`.
-   - Reproduktion: `zvg suche --land bw --min-wert 300000` →
-     „13 Termine“, darunter `1) … 152.100 €`.
-   - Reproduktion: `zvg suche --land bw --min-wert 200000 --max-wert 250000`
-     → 13 Treffer, 7 ohne Wert in [200.000; 250.000].
-   - Beleg: `scratch/qa/live-max-text.log`, `scratch/qa/live-min-text.log`,
-     `scratch/qa/minmax.json`, `scratch/qa/validate_live.log`.
-   - Vermutete Stelle (nicht geändert): `src/zvg_cli/commands.py:72` und
-     `src/zvg_cli/commands.py:74` prüfen min/max getrennt mit `any(...)` über
-     `verkehrswerte`; `src/zvg_cli/commands.py:350` zeigt nur
-     `verkehrswert` (erster Wert).
+Beide Ursachen sind behoben, die betroffenen Befehle wurden live gegen
+`https://www.zvg-portal.de` erneut ausgeführt.
 
-2. **Globales `--json` vor dem Unterkommando wird ignoriert.**
-   `INTERFACE.md` sagt: „`--json` ist global und wird zusätzlich von jedem
-   Unterkommando akzeptiert.“ `zvg --json kalender 8679` liefert jedoch die rohe
-   ICS-Datei, und `zvg --json suche …` liefert im TTY Text. Nachgestellt
-   funktioniert es (`zvg kalender 8679 --json`, `zvg suche … --json`).
-   - Reproduktion: `zvg --json kalender 8679` → `BEGIN:VCALENDAR …`.
-   - Reproduktion: `script -qc "zvg --json suche Mannheim --land bw" …` → Text.
-   - Beleg: `scratch/qa/tty-global-json.log`, `scratch/qa/tty-sub-json.log`.
-   - Vermutete Stelle (nicht geändert): `--json` wird in `src/zvg_cli/cli.py`
-     am Hauptparser (`:73`) und an jedem Unterparser (`:89`, `:115`, `:124`,
-     `:134`, `:160`) mit demselben Ziel registriert; der Default des
-     Unterparsers überschreibt den global gesetzten Wert.
+1. **Preisfilter (`8dbbfaf`).** Der Filter prüft jetzt den angezeigten
+   (ersten) Verkehrswert statt irgendeines Nebenwerts aus der Trefferzeile.
+   `--min-wert` und `--max-wert` wirken gemeinsam auf denselben Wert.
+   - `zvg --json suche --land bw --max-wert 250000` → 17 Treffer, keiner über
+     250.000 € (`scratch/qa/s6-max.json`).
+   - `zvg --json suche --land bw --min-wert 300000` → 11 Treffer, keiner unter
+     300.000 € (`scratch/qa/s6-min.json`).
+   - `zvg --json suche --land bw --min-wert 200000 --max-wert 250000` →
+     6 Treffer, alle in [200.000; 250.000] (`scratch/qa/s6-minmax.json`).
+   - Tests: `tests/unit/test_filter_primary.py`.
+
+2. **Globales `--json` (`d4752c0`).** Die Unterparser überschreiben den global
+   gesetzten Wert nicht mehr (`default=argparse.SUPPRESS`).
+   - `zvg --json kalender 8679` → JSON mit `ics`
+     (`scratch/qa/s6-kalender-global.json`).
+   - `script -qc "zvg --json suche Mannheim --land bw"` → JSON mit 4 Treffern
+     (`scratch/qa/s6-tty-global.log`).
+   - Tests: `tests/unit/test_global_json.py`.
 
 ## Nicht geprüft / Hinweise
 
