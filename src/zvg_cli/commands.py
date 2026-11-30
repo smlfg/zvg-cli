@@ -69,10 +69,14 @@ def _make_filter(
 ) -> Callable[[dict[str, Any]], bool]:
     def matches(item: dict[str, Any]) -> bool:
         values = item.get("verkehrswerte") or []
-        if min_wert is not None and not any(value >= min_wert for value in values):
-            return False
-        if max_wert is not None and not any(value <= max_wert for value in values):
-            return False
+        wert = values[0] if values else item.get("verkehrswert")
+        if min_wert is not None or max_wert is not None:
+            if wert is None:
+                return False
+            if min_wert is not None and wert < min_wert:
+                return False
+            if max_wert is not None and wert > max_wert:
+                return False
         if not matches_object(item.get("objektart", ""), objekt_aliases):
             return False
         if von is not None or bis is not None:
