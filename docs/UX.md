@@ -93,7 +93,7 @@ keinen Traceback.
 ```ux-session
 $ zvg zeige 999999999
 < nicht gefunden
-< Nächster Schritt: `zvg suche Mannheim --land bw`
+< Nächster Schritt: `zvg suche <Ort> --land bw`
 ! exit 1
 ```
 
